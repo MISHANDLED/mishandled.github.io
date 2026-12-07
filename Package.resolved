@@ -1,5 +1,5 @@
 {
-  "originHash" : "b963d9262963a137d41e0bdc907edf28e7ecc3de2ace9f9ef7e2de55e3536615",
+  "originHash" : "4bda0ea6378008637e31bb4d9505d32c3f8a4daed66b2918cdbf43c2647c73ca",
   "pins" : [
     {
       "identity" : "elementary",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/soml-lang/SOMLSwift.git",
       "state" : {
-        "revision" : "77213a19f8732283c7f039e33b1b79d9bc2f7bb6",
-        "version" : "0.0.1"
+        "revision" : "9d49811b65d4d24226398a94a522b9636c7e760d",
+        "version" : "0.0.3"
       }
     },
     {
@@ -34,7 +34,7 @@
       "location" : "https://github.com/sindresorhus/swift-markdown.git",
       "state" : {
         "branch" : "sindre-improvements",
-        "revision" : "72692e0ce7f27549ad4b6057635a9e27d7431e2a"
+        "revision" : "ee5e2c52c769acb16e66594941235c24ea0f10bd"
       }
     },
     {
