@@ -128,6 +128,11 @@ enum Resume {
 			description: "Open-source, plug-and-play social feed for iOS apps. 224 Swift files, 5 public releases.",
 			url: #URL("https://github.com/LikeMindsCommunity/likeminds-feed-ios")
 		),
+		OpenSourceProject(
+			title: "FlowLens",
+			description: "Charles-style network inspector for macOS on mitmproxy: HTTP, WebSocket, Socket.IO and MQTT, with a CLI and MCP server so Claude Code reads the same live capture.",
+			url: #URL("https://github.com/MISHANDLED/FlowLens")
+		),
 	]
 
 	static let talks: [Talk] = [
