@@ -64,8 +64,20 @@ func page(_ path: RoutePath, title: String, description: String, body: @escaping
 			body().render()
 		}
 
-		return Layout(title: title, description: description, path: path, bodyHTML: bodyHTML, resources: resources).render()
+		return try fillingPageWeight(Layout(title: title, description: description, path: path, bodyHTML: bodyHTML, resources: resources).render())
 	}
+}
+
+/**
+Fills in the weight of a page, which the footer shows: its HTML, the shared stylesheet, and the scripts it loads, before compression. Fonts and images are not counted.
+*/
+func fillingPageWeight(_ html: String) throws -> String {
+	let scripts = try html.matches(of: #/src="/(scripts/[^"]+)"/#).reduce(0) {
+		try $0 + Data(contentsOf: project.publicDirectory.appending(path: $1.1)).count
+	}
+	let bytes = html.utf8.count + Stylesheet.site.css.utf8.count + scripts
+
+	return html.replacing(SiteFooter.weightPlaceholder, with: String(format: "%.1f KB", Double(bytes) / 1024))
 }
 
 /**

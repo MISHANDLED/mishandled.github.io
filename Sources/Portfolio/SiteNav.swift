@@ -2,9 +2,9 @@ import Elementary
 import SiteKit
 
 /**
-The bar at the top of every page, like a terminal: my name, the sections as `~/paths`, a theme button, and a hairline that fills as the page scrolls.
+The bar at the top of every page, like a terminal: my name, the sections as `~/paths`, a sound button, a theme button, and a hairline that fills as the page scrolls.
 
-On the home page, `nav.js` turns the link of the section on screen green. On phones, the links move into a drawer that slides in from the side.
+On the home page, `nav.js` turns the link of the section on screen green. `sound.js` plays the music of the sound button. On phones, the links move into a drawer that slides in from the side.
 */
 struct SiteNav: HTML {
 	/**
@@ -35,6 +35,11 @@ struct SiteNav: HTML {
 				.style(Styles.links)
 
 				div {
+					button(.type(.button), .data("sound-toggle", value: ""), .custom(name: "aria-label", value: "Play music"), .custom(name: "aria-pressed", value: "false")) {
+						HTMLRaw(Icons.sound)
+					}
+					.style(Styles.iconButton)
+
 					button(.type(.button), .data("theme-toggle", value: ""), .custom(name: "aria-label", value: "Switch between light and dark")) {
 						HTMLRaw(Icons.theme)
 					}
@@ -74,6 +79,7 @@ struct SiteNav: HTML {
 		.style(Styles.drawer)
 
 		script(.type(.module), .src("/scripts/nav.js")) {}
+		script(.type(.module), .src("/scripts/sound.js")) {}
 	}
 
 	private func links(style: Styles) -> some HTML<HTMLTag.ul> {
@@ -216,6 +222,8 @@ struct SiteNav: HTML {
 							.background(.semantic(.matteHover))
 					}
 					.focusVisible { $0.declaration(.outline, "2px solid var(--accent)").declaration(.outlineOffset, "2px") }
+					// The sound button, while the music plays.
+					.nested("&[aria-pressed=true]") { $0.color(.semantic(.accent)) }
 			case .menuButton:
 				Style()
 					.hidden(from: .navLinks)
@@ -301,6 +309,8 @@ struct SiteNav: HTML {
 
 		// A circle, half filled, for light and dark.
 		static let theme = icon(#"<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 0 0 17z" fill="currentColor"/>"#)
+		// A speaker, with two waves.
+		static let sound = icon(#"<path d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4z"/><path d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/>"#)
 		static let menu = icon(#"<path d="M4 7h16M4 12h16M4 17h16"/>"#)
 		static let close = icon(#"<path d="M6 6l12 12M18 6L6 18"/>"#)
 	}

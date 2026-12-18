@@ -2,9 +2,14 @@ import Elementary
 import SiteKit
 
 /**
-The footer of every page, with the Swift logo.
+The footer of every page, with the Swift logo and the weight of the page, like the size limit of a demo.
 */
 struct SiteFooter: HTML {
+	/**
+	Stands in for the weight of the page, which is known only after the page renders. `fillingPageWeight` replaces it.
+	*/
+	static let weightPlaceholder = "__PAGE_WEIGHT__"
+
 	var body: some HTML<HTMLTag.footer> {
 		footer {
 			p {
@@ -12,6 +17,8 @@ struct SiteFooter: HTML {
 				"Built in Swift"
 			}
 			.hstack(alignment: .center, spacing: .em(0.45))
+
+			p { "\(Self.weightPlaceholder) of HTML, CSS and JS" }
 		}
 		.style(Styles.root)
 	}
@@ -21,6 +28,8 @@ struct SiteFooter: HTML {
 
 		var style: Style {
 			Style()
+				.hstack(alignment: .center, justification: .spaceBetween, spacing: .rootEm(1))
+				.flexWrap()
 				.margin(.top, .rootEm(6))
 				.padding(.top, .rootEm(1.5))
 				.border(.top, .semantic(.separator))
