@@ -1,5 +1,5 @@
 // The background of every page: a grid of dots with a slow plasma drifting through it, like an old demo effect.
-// The dots also light up and part around the pointer, and each `beat` event from `sound.js` sends a ring of light out from the sound button.
+// The dots also light up and part around the pointer, and each `beat` event from `sound.js` sends a ripple out from the sound button, which moves the dots it passes and adds no light of its own.
 // It draws 30 times a second, or at the screen's rate while the pointer's glow moves. With reduced motion, the grid stays still and plain.
 
 const canvas = document.querySelector('[data-background]');
@@ -12,9 +12,12 @@ const radius = 180;
 const push = 7;
 const frameInterval = 1000 / 30;
 
-// A ring crosses the whole screen in its life, in seconds, and fades as it goes.
+// A ripple crosses the whole screen in its life, in seconds, and fades as it goes.
+// It reaches `ringWidth` to each side of its crest, moves a dot by up to `ringPush`, and grows a dot on the crest by `ringLift`.
 const ringLife = 1.2;
-const ringWidth = 44;
+const ringWidth = 90;
+const ringPush = 11;
+const ringLift = 1;
 
 const pointer = {x: 0, y: 0, active: false};
 const glow = {x: 0, y: 0, strength: 0};
@@ -79,31 +82,44 @@ function draw(time) {
 			const dy = y - glow.y;
 			const distance = Math.hypot(dx, dy);
 			const near = glow.strength * Math.max(0, 1 - distance / radius) ** 2;
-			let amount = Math.max(near, wave && wave * plasma(x, y, time));
+			const amount = Math.max(near, wave && wave * plasma(x, y, time));
+			const offset = distance > 0 ? (push * near) / distance : 0;
+			let dotX = x + dx * offset;
+			let dotY = y + dy * offset;
+			let lift = 0;
 
+			// The dots ahead of the crest are pulled back to it and the dots behind are pushed on, so the grid bunches up at the crest, like a wave through water.
 			for (const ring of rings) {
 				const age = (time - ring.start) / ringLife;
-				const gap = Math.abs(Math.hypot(x - ring.x, y - ring.y) - age * reach);
-				amount = Math.max(amount, (1 - age) * (1 - gap / ringWidth));
+				const ringX = x - ring.x;
+				const ringY = y - ring.y;
+				const far = Math.hypot(ringX, ringY);
+				const gap = (far - age * reach) / ringWidth;
+
+				if (Math.abs(gap) < 1 && far > 0) {
+					const move = (-Math.sin(Math.PI * gap) * ringPush * (1 - age)) / far;
+					dotX += ringX * move;
+					dotY += ringY * move;
+					lift += (1 - Math.abs(gap)) * ringLift * (1 - age);
+				}
 			}
 
 			if (amount < 0.01) {
-				context.fillRect(x - 0.75, y - 0.75, 1.5, 1.5);
+				const size = 1.5 + lift;
+				context.fillRect(dotX - size / 2, dotY - size / 2, size, size);
 				continue;
 			}
 
-			// Only the pointer pushes the dots aside.
-			const offset = distance > 0 ? (push * near) / distance : 0;
-			lit.push(x + dx * offset, y + dy * offset, amount);
+			lit.push(dotX, dotY, amount, lift);
 		}
 	}
 
 	// The lit dots are drawn together, so the color is set once, not for each dot.
 	context.fillStyle = accent;
 
-	for (let index = 0; index < lit.length; index += 3) {
+	for (let index = 0; index < lit.length; index += 4) {
 		const amount = lit[index + 2];
-		const size = 1.5 + amount * 1.5;
+		const size = 1.5 + amount * 1.5 + lit[index + 3];
 		context.globalAlpha = 0.15 + amount * 0.85;
 		context.fillRect(lit[index] - size / 2, lit[index + 1] - size / 2, size, size);
 	}
