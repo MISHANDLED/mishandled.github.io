@@ -1,0 +1,163 @@
+/// The boss at the end of Zomato: a refresh loop. It flies ahead of the cat and fires requests, then it overheats (429), drops to the ground and rolls at the cat. Three stomps stop it.
+namespace nine
+
+const BOSS_COLUMN: u32 = 1200 // where its calm ground starts, after world 4
+const BOSS_ENTERS: f32 = 14688.0 // 24 columns later
+const BOSS_AHEAD: f32 = 112.0 // from the cat, so a phone shows it too
+const BOSS_HOVER: f32 = 98.0
+const BOSS_LIVES: i32 = 3
+const NEVER: i32 = 2147483647
+
+const NO_BOSS: i32 = 0
+const ARRIVES: i32 = 1
+const FIRES: i32 = 2
+const OVERHEATS: i32 = 3
+const STOPS: i32 = 4
+
+/// What it fires in each round, a mark for each beat: l low, so jump, h high, so stay down, . nothing.
+const ROUNDS: [str; 3] = ["l...l...l", "l..l..h..l.l", "l..l.h..ll..l..l"]
+const BEAT: f32 = 0.3
+
+fn Game.boss_turns(mut g: Game, boss: i32) {
+    g.boss = boss
+    g.boss_age = 0.0
+    g.boss_shot = 0
+}
+
+fn Game.move_boss(mut g: Game) {
+    if g.boss == NO_BOSS {
+        if g.finish != NEVER || g.only >= 0 || g.x < BOSS_ENTERS { return }
+        g.boss_left = BOSS_LIVES
+        g.boss_x = 330.0
+        g.boss_y = BOSS_HOVER
+        g.did = g.did | DID_BOSS
+        g.boss_turns(ARRIVES)
+        g.boss_age = -1.0 // time to read its name
+    }
+    g.boss_age += TICK
+    let round = std.num.clamp<i32>(BOSS_LIVES - g.boss_left, 0, 2)
+    let hover = BOSS_HOVER + 5.0 * std.f32.sin(g.time * 4.0)
+
+    if g.boss == ARRIVES {
+        g.boss_x += (BOSS_AHEAD - g.boss_x) * 3.0 * TICK
+        g.boss_y += (hover - g.boss_y) * 5.0 * TICK
+        if g.boss_age > 1.3 { g.boss_turns(FIRES) }
+    } else if g.boss == FIRES {
+        g.boss_x += (BOSS_AHEAD - g.boss_x) * 3.0 * TICK
+        g.boss_y += (hover - g.boss_y) * 5.0 * TICK
+        let shots = ROUNDS[round.to_u64()]
+        // Half a second of warning before the first one.
+        if g.boss_shot.to_u64() < shots.len() {
+            if g.boss_age > 0.5 + g.boss_shot.to_f32() * BEAT {
+                let mark = std.text.byte(shots, g.boss_shot.to_u64())
+                g.boss_shot += 1
+                if mark != AIR { g.request(if mark == 104 { GROUND - 15.0 } else { GROUND }, 150.0 + 14.0 * round.to_f32()) }
+            }
+        } else if g.boss_age > 1.4 + shots.len().to_f32() * BEAT { g.boss_turns(OVERHEATS) }
+    } else if g.boss == OVERHEATS {
+        g.boss_y += (GROUND - g.boss_y) * 9.0 * TICK
+        if g.boss_age > 0.55 { g.boss_x -= (92.0 + 10.0 * round.to_f32()) * TICK }
+        // Missed: it cools down and starts the round again.
+        if g.boss_x < -62.0 { g.boss_turns(ARRIVES) }
+    } else {
+        g.boss_y += 14.0 * TICK
+        if (g.boss_age * 120.0).to_i32() % 14 == 0 {
+            let x = g.x + g.boss_x + g.spread(14.0)
+            let y = g.boss_y - 12.0 + g.spread(12.0)
+            g.burst(x, y, 8, 110.0, if g.roll(2) == 0 { AMBER } else { RED })
+            g.shake = 0.1
+        }
+        if g.boss_age > 1.3 {
+            g.boss_turns(NO_BOSS)
+            // The present starts behind the picture, and all nine lives are back.
+            g.finish = g.made.to_i32()
+            g.lives = MOST_LIVES
+            g.did = g.did | DID_WIN
+        }
+    }
+}
+
+/// A request flies at the cat. `vy` holds its height, and `vx` how fast it comes.
+fn Game.request(mut g: Game, lane: f32, speed: f32) {
+    let x = g.x + g.boss_x - 8.0
+    for i in 0..FOES {
+        if g.foes[i].kind == 0 {
+            g.foes[i] = Foe { kind: REQUEST, x, y: g.boss_y - 8.0, vx: speed, vy: lane, age: 0.0 }
+            g.did = g.did | DID_FIRE
+            return
+        }
+    }
+}
+
+/// The loop only hurts, and can only be hurt, while it is down.
+fn Game.touch_boss(mut g: Game) {
+    if g.boss != OVERHEATS || g.boss_age < 0.4 { return }
+    let near = g.boss_x
+    if near > 17.0 || near < -17.0 || g.y < g.boss_y - 23.0 { return }
+    if g.vy > 0.0 && !g.grounded && g.y < g.boss_y - 6.0 {
+        g.boss_left -= 1
+        let x = g.x + g.boss_x
+        g.vy = -250.0
+        g.second = true
+        g.slam = false
+        g.freeze = 0.12
+        g.shake = 0.3
+        g.safe = std.f32.max(g.safe, 0.6)
+        g.did = g.did | DID_BOSS_HIT
+        g.burst(x, g.boss_y - 14.0, 20, 130.0, AMBER)
+        g.gain(if g.boss_left == 0 { 3000 } else { 500 }, x - 6.0, g.boss_y - 30.0)
+        if g.boss_left > 0 { g.boss_turns(ARRIVES); return }
+        for i in 0..FOES { g.foes[i].kind = 0 }
+        g.boss_turns(STOPS)
+    } else {
+        g.hurt(false)
+    }
+}
+
+/// Two arrows that chase each other, around an angry face.
+fn draw_boss(g: Game, mut p: [u32], v: View, left: i32) {
+    if g.boss == NO_BOSS { return }
+    let cx = (g.x + g.boss_x).to_i32() - left
+    let cy = g.boss_y.to_i32() - 13
+    let is_down = g.boss == OVERHEATS || g.boss == STOPS
+    // It flashes just before it fires.
+    let warns = g.boss == FIRES && g.boss_shot == 0 && (g.time * 16.0).to_i32() % 2 == 0
+    let ring = if is_down { GRAY } else if warns { WHITE } else { AMBER }
+    let face = if is_down { 0xff5a5270 } else { RED }
+    let turn = g.time * (if is_down { 2.0 } else { 7.0 + 2.0 * (BOSS_LIVES - g.boss_left).to_f32() })
+    let c = std.f32.cos(turn)
+    let s = std.f32.sin(turn)
+    for y in -15i32..16 {
+        for x in -15i32..16 {
+            let a = x.to_f32() * c + y.to_f32() * s
+            let b = y.to_f32() * c - x.to_f32() * s
+            // The second arrow is the first one, half a turn later.
+            if a < 0.0 { a = -a; b = -b }
+            let r = a * a + b * b
+            let side = if a > 11.0 { a - 11.0 } else { 11.0 - a }
+            if r < 56.0 { dot(mut p, v, cx + x, cy + y, face) }
+            else if (r > 81.0 && r < 169.0 && (b < -3.0 || b > 6.0)) || (b >= -3.0 && b <= 3.0 && side <= (3.0 - b) * 0.75) { dot(mut p, v, cx + x, cy + y, ring) }
+        }
+    }
+    let dark: u32 = 0xff17120f
+    if is_down {
+        for i in 0i32..3 {
+            for x in [-5i32, 2] { dot(mut p, v, cx + x + i, cy - 3 + i, WHITE); dot(mut p, v, cx + x + 2 - i, cy - 3 + i, WHITE) }
+        }
+        box(mut p, v, cx - 2, cy + 3, 4, 2, dark)
+        if g.boss == OVERHEATS { number(mut p, v, 429, cx - 5, cy - 24, WHITE) }
+    } else {
+        for x in [-5i32, 2] { box(mut p, v, cx + x, cy - 3, 3, 3, WHITE); box(mut p, v, cx + x, cy - 2, 1, 2, dark); }
+        dot(mut p, v, cx - 5, cy - 4, dark); dot(mut p, v, cx - 4, cy - 4, dark); dot(mut p, v, cx - 3, cy - 3, dark)
+        dot(mut p, v, cx + 4, cy - 4, dark); dot(mut p, v, cx + 3, cy - 4, dark); dot(mut p, v, cx + 2, cy - 3, dark)
+        box(mut p, v, cx - 3, cy + 3, 6, 2, dark)
+    }
+    if g.boss != STOPS {
+        // Under it in the air, where the banner does not cover it.
+        let bar = if is_down { cy - 33 } else { cy + 19 }
+        for i in 0i32..BOSS_LIVES {
+            box(mut p, v, cx - 9 + i * 7, bar, 5, 3, 0xff000000)
+            if i < g.boss_left { box(mut p, v, cx - 9 + i * 7, bar, 5, 3, RED) }
+        }
+    }
+}

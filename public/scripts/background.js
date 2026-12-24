@@ -199,6 +199,16 @@ if (context) {
 		pointer.active = false;
 	});
 
+	// The game covers the page, so the grid rests while it runs.
+	addEventListener('game', ({detail: isPlaying}) => {
+		if (isPlaying) {
+			cancelAnimationFrame(frame);
+			frame = 0;
+		} else {
+			run();
+		}
+	});
+
 	resize();
 	run();
 }

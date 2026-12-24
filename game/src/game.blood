@@ -1,0 +1,596 @@
+/// Nine Lives: a cat runs through a career, one button to jump.
+/// The rules are here, the levels in `levels.blood`, and the drawing in `draw.blood`. The page (`public/scripts/game.js`) owns the memory, the clock, the input and the sound.
+/// Lengths are pixels of a picture whose ground is at `GROUND`, y points down, and time is in seconds.
+namespace nine
+
+const TILE: f32 = 12.0
+const COLUMNS: u64 = 64 // columns kept around the cat, a ring
+const ROWS: u64 = 15
+const GROUND: f32 = 144.0
+const TICK: f32 = 1.0 / 120.0
+const MOST_TICKS: u32 = 12 // in one frame, so a wrong clock on the page cannot hang it
+const FOES: u64 = 24
+const BITS: u64 = 72
+
+const JUMP: f32 = -238.0
+const SECOND_JUMP: f32 = -205.0
+const RISE: f32 = 640.0 // gravity while the jump is held
+const FALL: f32 = 980.0
+const SLAM: f32 = 380.0
+const SLOWEST: f32 = 120.0
+const FASTEST: f32 = 196.0
+const SPEED_UP: f32 = 0.0055 // more speed for each pixel run
+const COYOTE: f32 = 0.09 // a jump still works this long after the edge
+const EARLY: f32 = 0.13 // and this long before the landing
+const WORLD_COLUMNS: u32 = 300
+
+const FIRST_LIVES: i32 = 3
+const MOST_LIVES: i32 = 9
+const TICKETS_FOR_LIFE: i32 = 50
+
+const SOLID: u8 = 35 // #
+const PLATFORM: u8 = 61 // =
+const PRIZE: u8 = 63 // ?
+const EMPTY_PRIZE: u8 = 33 // !
+const BRICK: u8 = 66 // B
+const TICKET: u8 = 111 // o
+const SPIKE: u8 = 94 // ^
+const SPRING: u8 = 115 // s
+const WALKER: u8 = 98 // b
+const HOPPER: u8 = 104 // h
+const FLYER: u8 = 102 // f
+const REQUEST: u8 = 113 // from the boss
+const AIR: u8 = 46 // .
+
+// What happened in a frame, for the sound and the words on the page.
+pub const DID_JUMP: u32 = 1
+pub const DID_TICKET: u32 = 2
+pub const DID_STOMP: u32 = 4
+pub const DID_HURT: u32 = 8
+pub const DID_POWER: u32 = 16
+pub const DID_LIFE: u32 = 32
+pub const DID_WORLD: u32 = 64
+pub const DID_END: u32 = 128
+pub const DID_BUMP: u32 = 256
+pub const DID_SPRING: u32 = 512
+pub const DID_BOSS: u32 = 1024
+pub const DID_BOSS_HIT: u32 = 2048
+pub const DID_WIN: u32 = 4096
+pub const DID_FIRE: u32 = 8192
+
+@repr(C) @derive(Copy)
+pub struct Foe { kind: u8, x: f32, y: f32, vx: f32, vy: f32, age: f32 }
+
+/// A spark, or with a `label` above 0, a floating score.
+@repr(C) @derive(Copy)
+pub struct Bit { x: f32, y: f32, vx: f32, vy: f32, life: f32, color: u32, label: i32 }
+
+@repr(C) @derive(Copy)
+pub struct Game {
+    time: f32
+    x: f32
+    y: f32 // the feet
+    vy: f32
+    speed: f32
+    grounded: bool
+    coyote: f32
+    early: f32
+    held: bool
+    second: bool // the second jump is left
+    slam: bool
+    safe: f32 // seconds without harm after a hit
+    carried: bool // floating back after a fall
+    tiny: f32 // seconds left of the small cat
+    shield: bool
+    squash: f32
+    freeze: f32
+    shake: f32
+    pulse: f32
+    lives: i32
+    tickets: i32
+    score: i32
+    combo: i32
+    power: i32 // the last one: 1 shield, 2 tiny, 3 life
+    prizes: i32
+    hits: i32
+    world: i32
+    over: bool
+    did: u32
+    random: u32
+    made: u32 // columns made so far
+    chunk: u32
+    chunk_column: u32
+    from: f32 // where this run began, so a continued run earns its own metres
+    only: i32 // a test plays one chunk again and again
+    finish: i32 // the column where the present starts, once the boss is beaten
+    boss: i32 // what it does now, `ARRIVES` and so on
+    boss_age: f32
+    boss_shot: u32
+    boss_left: i32 // stomps to go
+    boss_x: f32 // its middle, from the cat
+    boss_y: f32 // its lowest point
+    tiles: [u8; 960]
+    foes: [Foe; 24]
+    bits: [Bit; 72]
+    next_bit: u32
+}
+
+const NO_FOE: Foe = Foe { kind: 0, x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, age: 0.0 }
+const NO_BIT: Bit = Bit { x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, life: 0.0, color: 0, label: 0 }
+
+pub fn Game.start(seed: u32) -> Game {
+    let g = Game {
+        time: 0.0, x: 0.0, y: GROUND, vy: 0.0, speed: SLOWEST, grounded: true, coyote: 0.0, early: 0.0, held: false, second: true, slam: false,
+        safe: 0.0, carried: false, tiny: 0.0, shield: false, squash: 0.0, freeze: 0.0, shake: 0.0, pulse: 0.0,
+        lives: FIRST_LIVES, tickets: 0, score: 0, combo: 0, power: 0, prizes: 0, hits: 0, world: 0, over: false, did: 0,
+        random: seed | 1, made: 0, chunk: 0, chunk_column: 0, from: 0.0, only: -1,
+        finish: NEVER, boss: NO_BOSS, boss_age: 0.0, boss_shot: 0, boss_left: 0, boss_x: 0.0, boss_y: 0.0,
+        tiles: [AIR; 960], foes: [NO_FOE; 24], bits: [NO_BIT; 72], next_bit: 0,
+    }
+    g.fill()
+    g
+}
+
+/// A new run from the start of a world, on a calm stretch. Place 5 is the boss.
+pub fn Game.start_at(seed: u32, world: u32) -> Game {
+    let g = Game.start(seed)
+    if world == 0 { return g }
+    let at_boss = world >= 5
+    let place = std.num.min<u32>(world, 4)
+    let column = place * WORLD_COLUMNS
+    g.world = if at_boss { 3 } else { place.to_i32() }
+    if place == 4 && !at_boss { g.finish = column.to_i32() }
+    g.x = column.to_f32() * TILE
+    g.from = g.x
+    g.made = column - 8
+    g.chunk = 0
+    g.chunk_column = 0
+    g.foes = [NO_FOE; 24]
+    // Only calm chunks in the first view: time to find the button again. The way to the boss is calm by itself.
+    if !at_boss { g.only = 0 }
+    g.fill()
+    g.only = -1
+    g
+}
+
+@overflow(wrap)
+fn Game.roll(mut g: Game, sides: u32) -> u32 {
+    let r = g.random
+    r = r ^ (r << 13)
+    r = r ^ (r >> 17)
+    r = r ^ (r << 5)
+    g.random = r
+    r % sides
+}
+
+fn Game.spread(mut g: Game, size: f32) -> f32 { (g.roll(2001).to_f32() / 1000.0 - 1.0) * size }
+
+pub fn slot(column: u64, row: u64) -> u64 { column % COLUMNS * ROWS + row }
+
+/// The tile at a place in the world. Below the picture, the ground goes on.
+pub fn Game.tile(g: Game, column: i32, row: i32) -> u8 {
+    if column < 0 { return if row >= 12 { SOLID } else { AIR } }
+    if row < 0 || row >= 15 { return AIR }
+    g.tiles[slot(column.to_u64(), row.to_u64())]
+}
+
+fn column_of(x: f32) -> i32 { std.f32.floor(x / TILE).to_i32() }
+
+/// Makes the columns that come into view, from chunks that fit the world.
+fn Game.fill(mut g: Game) {
+    while g.made.to_f32() * TILE < g.x + 520.0 {
+        if g.chunk_column >= CHUNK_WIDTH.to_u32() {
+            g.chunk_column = 0
+            let last = g.chunk
+            if g.only >= 0 {
+                // A calm stretch between two tries.
+                g.chunk = if last == 0 { g.only.to_u32() } else { 0 }
+            } else if g.made >= BOSS_COLUMN && g.finish == NEVER {
+                // Two blocks before the fight, then nothing but the fight.
+                g.chunk = if g.made < BOSS_COLUMN + 24 { 24 } else { 0 }
+            } else {
+                // Easier chunks stay in the mix, but half of the picks are from the newest ones.
+                let tier = std.num.min<u32>(g.made / WORLD_COLUMNS, 3)
+                let open = OPEN[tier.to_u64()]
+                let fresh = if tier == 0 { 1 } else { OPEN[tier.to_u64() - 1] }
+                for _ in 0u32..8 {
+                    g.chunk = if g.roll(2) == 0 { fresh + g.roll(open - fresh) } else { 1 + g.roll(open - 1) }
+                    if g.chunk != last { break }
+                }
+            }
+        }
+        let column = g.made.to_u64()
+        for row in 0..ROWS {
+            let mark = if row < 5 { AIR } else { std.text.byte(CHUNKS[g.chunk.to_u64()][std.num.min<u64>(row, 12u64) - 5], g.chunk_column.to_u64()) }
+            if mark == WALKER || mark == HOPPER || mark == FLYER {
+                g.spawn(mark, column.to_f32() * TILE + 6.0, (row + 1).to_f32() * TILE)
+                mark = AIR
+            }
+            g.tiles[slot(column, row)] = mark
+        }
+        g.made += 1
+        g.chunk_column += 1
+    }
+}
+
+fn Game.spawn(mut g: Game, kind: u8, x: f32, y: f32) {
+    for i in 0..FOES {
+        if g.foes[i].kind == 0 {
+            g.foes[i] = Foe { kind, x, y, vx: if kind == FLYER { -26.0 } else { -14.0 }, vy: 0.0, age: 0.0 }
+            return
+        }
+    }
+}
+
+fn Game.emit(mut g: Game, bit: Bit) {
+    g.bits[g.next_bit.to_u64()] = bit
+    g.next_bit = (g.next_bit + 1) % 72
+}
+
+fn Game.burst(mut g: Game, x: f32, y: f32, count: u32, force: f32, color: u32) {
+    for _ in 0..count {
+        let vx = g.spread(force)
+        let vy = g.spread(force) - force * 0.6
+        g.emit(Bit { x, y, vx, vy, life: 0.45, color, label: 0 })
+    }
+}
+
+fn Game.gain(mut g: Game, points: i32, x: f32, y: f32) {
+    g.score += points
+    g.emit(Bit { x, y, vx: g.speed * 0.6, vy: -34.0, life: 0.8, color: WHITE, label: points })
+}
+
+fn Game.add_life(mut g: Game) {
+    g.lives = std.num.min<i32>(g.lives + 1, MOST_LIVES)
+    g.did = g.did | DID_LIFE
+}
+
+fn Game.high(g: Game) -> f32 { if g.tiny > 0.0 { 7.0 } else { 12.0 } }
+
+/// A press of the button. A press just before a landing counts at the landing.
+pub fn Game.press(mut g: Game) {
+    g.early = EARLY
+    g.held = true
+}
+
+pub fn Game.release(mut g: Game) {
+    g.held = false
+    // A short press is a short hop.
+    if g.vy < -90.0 && !g.carried { g.vy = -90.0 }
+}
+
+/// Straight down, onto a bug.
+pub fn Game.dive(mut g: Game) {
+    if !g.grounded && !g.carried { g.slam = true; g.vy = SLAM }
+}
+
+fn Game.hurt(mut g: Game, fell: bool) {
+    if g.safe > 0.0 && !fell { return }
+    g.combo = 0
+    g.hits += 1
+    if g.shield && !fell {
+        g.shield = false
+        g.safe = 1.0
+        g.burst(g.x + 6.0, g.y - 6.0, 16, 90.0, GREEN)
+    } else {
+        g.lives -= 1
+        g.safe = 1.7
+        g.speed = std.f32.max(g.speed * 0.8, SLOWEST)
+        g.burst(g.x + 6.0, g.y - 6.0, 18, 110.0, RED)
+    }
+    g.did = g.did | DID_HURT
+    g.shake = 0.35
+    g.freeze = 0.09
+    if g.lives <= 0 {
+        g.over = true
+        g.vy = -210.0
+        g.did = g.did | DID_END
+        return
+    }
+    if fell {
+        g.carried = true
+        g.vy = 0.0
+        g.y = 84.0
+        g.safe = 3.0
+    }
+}
+
+fn Game.jump(mut g: Game) {
+    if g.early <= 0.0 { return }
+    if g.grounded || g.coyote > 0.0 {
+        g.vy = JUMP
+        for _ in 0u32..5 {
+            let vx = g.spread(26.0)
+            g.emit(Bit { x: g.x + 3.0, y: g.y - 1.0, vx, vy: -14.0, life: 0.3, color: GRAY, label: 0 })
+        }
+    } else if g.second {
+        g.second = false
+        g.vy = SECOND_JUMP
+        g.burst(g.x + 6.0, g.y, 6, 40.0, GREEN)
+    } else {
+        return
+    }
+    g.early = 0.0
+    g.coyote = 0.0
+    g.grounded = false
+    g.slam = false
+    g.squash = -1.0
+    g.did = g.did | DID_JUMP
+    if !g.held { g.vy *= 0.72 }
+}
+
+/// Bumps a block from below.
+fn Game.bump(mut g: Game, column: i32, row: i32) {
+    let at = slot(column.to_u64(), row.to_u64())
+    let x = column.to_f32() * TILE + 6.0
+    let y = row.to_f32() * TILE
+    if g.tiles[at] == PRIZE {
+        g.tiles[at] = EMPTY_PRIZE
+        g.prizes += 1
+        // The first is always the shield, so a new player learns what a block does without a risk.
+        g.power = if g.prizes == 1 { 1 } else { g.roll(3).to_i32() + 1 }
+        if g.power == 1 { g.shield = true }
+        if g.power == 2 { g.tiny = 9.0 }
+        if g.power == 3 { g.add_life() }
+        g.did = g.did | DID_POWER
+        g.burst(x, y, 14, 80.0, AMBER)
+        g.gain(200, x - 6.0, y - 8.0)
+    } else if g.tiles[at] == BRICK {
+        g.tiles[at] = AIR
+        g.did = g.did | DID_BUMP
+        g.burst(x, y + 6.0, 10, 90.0, BROWN)
+        g.gain(20, x, y - 4.0)
+    } else {
+        g.did = g.did | DID_BUMP
+    }
+}
+
+fn is_block(tile: u8) -> bool { tile == PRIZE || tile == EMPTY_PRIZE || tile == BRICK }
+
+fn Game.move_cat(mut g: Game) {
+    let goal = std.f32.min(SLOWEST + g.x * SPEED_UP, FASTEST)
+    g.speed += (goal - g.speed) * TICK * 0.9
+    g.x += g.speed * TICK
+
+    if g.carried {
+        // Floats over the gap, and lets go above safe ground or on a press.
+        g.y += (72.0 - g.y) * 4.0 * TICK
+        let c = column_of(g.x)
+        let safe = true
+        for ahead in 0i32..6 { if g.tile(c + ahead, 12) != SOLID || g.tile(c + ahead, 11) == SPIKE { safe = false } }
+        if safe || g.early > 0.0 { g.carried = false; g.second = true; g.early = 0.0; g.safe = 1.7 }
+        return
+    }
+
+    g.jump()
+    let before = g.y
+    if g.slam { g.vy = SLAM } else { g.vy = std.f32.min(g.vy + (if g.held && g.vy < 0.0 { RISE } else { FALL }) * TICK, 330.0) }
+    g.y += g.vy * TICK
+
+    let first = column_of(g.x + 2.0)
+    let last = column_of(g.x + 10.0)
+    if g.vy < 0.0 {
+        // Up: only blocks stop the head, and only from below.
+        let head = g.y - g.high()
+        let was = before - g.high()
+        for c in first..last + 1 {
+            let row = column_of(head)
+            let under = (row + 1).to_f32() * TILE
+            if is_block(g.tile(c, row)) && was >= under - 0.01 && g.vy < 0.0 {
+                g.y = under + g.high()
+                g.vy = 30.0
+                g.bump(c, row)
+            }
+        }
+        g.grounded = false
+        return
+    }
+
+    let landed = false
+    for c in first..last + 1 {
+        for row in column_of(before - 0.01)..column_of(g.y) + 1 {
+            let tile = g.tile(c, row)
+            let top = row.to_f32() * TILE
+            if !landed && (tile == SOLID || tile == PLATFORM || tile == SPRING || is_block(tile)) {
+                // From above, or up a step of one tile, which the cat climbs by itself.
+                let step = tile == SOLID && g.y - top <= TILE + 1.0 && g.tile(c, row - 1) != SOLID
+                if before <= top + 0.02 || step {
+                    landed = true
+                    g.y = top
+                    if tile == SPRING {
+                        g.vy = -345.0
+                        g.second = true
+                        g.slam = false
+                        g.squash = -1.0
+                        g.did = g.did | DID_SPRING
+                        g.grounded = false
+                        return
+                    }
+                }
+            }
+        }
+    }
+    if landed {
+        if !g.grounded {
+            g.squash = std.f32.min(g.vy / 300.0, 1.0)
+            if g.slam { g.shake = 0.12; g.burst(g.x + 6.0, g.y, 8, 60.0, GRAY) }
+        }
+        g.grounded = true
+        g.vy = 0.0
+        g.slam = false
+        g.second = true
+        g.coyote = COYOTE
+        g.combo = 0
+    } else {
+        g.grounded = false
+    }
+    if g.y > 178.0 || (g.y > GROUND + TILE + 1.0 && g.tile(last, 12) == SOLID) { g.hurt(true) }
+}
+
+/// Tickets, spikes and bugs.
+fn Game.touch(mut g: Game) {
+    if g.carried { return }
+    let top = g.y - g.high()
+    for c in column_of(g.x)..column_of(g.x + 12.0) + 1 {
+        for row in column_of(top)..column_of(g.y - 0.5) + 1 {
+            if c < 0 || row < 0 || row >= 15 { continue }
+            let at = slot(c.to_u64(), row.to_u64())
+            if g.tiles[at] == TICKET {
+                g.tiles[at] = AIR
+                g.tickets += 1
+                g.score += 10
+                g.did = g.did | DID_TICKET
+                g.burst(c.to_f32() * TILE + 6.0, row.to_f32() * TILE + 6.0, 4, 36.0, AMBER)
+                if g.tickets % TICKETS_FOR_LIFE == 0 { g.add_life() }
+            } else if g.tiles[at] == SPIKE {
+                // The points are thinner than the tile, so a near miss is a miss.
+                let left = c.to_f32() * TILE + 3.0
+                if g.x + 10.0 > left && g.x + 2.0 < left + 6.0 && g.y > row.to_f32() * TILE + 4.0 { g.hurt(false) }
+            }
+        }
+    }
+    for i in 0..FOES {
+        let f = g.foes[i]
+        if f.kind == 0 || g.over { continue }
+        if g.x + 10.0 < f.x - 5.0 || g.x + 2.0 > f.x + 5.0 || g.y < f.y - 9.0 || top > f.y - 1.0 { continue }
+        if g.vy > 0.0 && !g.grounded && g.y < f.y + 1.0 {
+            g.combo += 1
+            g.foes[i].kind = 0
+            g.vy = if g.held { -250.0 } else { -190.0 }
+            g.second = true
+            g.slam = false
+            g.freeze = 0.05
+            g.shake = 0.12
+            g.did = g.did | DID_STOMP
+            g.burst(f.x, f.y - 5.0, 12, 90.0, foe_color(f.kind))
+            g.gain((if f.kind == REQUEST { 20 } else { 100 }) * g.combo, f.x - 6.0, f.y - 14.0)
+        } else {
+            g.hurt(false)
+        }
+    }
+}
+
+fn Game.move_foes(mut g: Game) {
+    for i in 0..FOES {
+        let f = g.foes[i]
+        if f.kind == 0 { continue }
+        f.age += TICK
+        if f.kind == REQUEST {
+            f.x += (g.speed - f.vx) * TICK
+            f.y += (f.vy - f.y) * 8.0 * TICK
+            if f.x < g.x - 90.0 { f.kind = 0 }
+            g.foes[i] = f
+            continue
+        }
+        // They wait for the cat, so each chunk plays the way it was drawn.
+        if f.x < g.x + 230.0 {
+            f.x += f.vx * TICK
+            if f.kind == FLYER {
+                f.vy = std.f32.cos(f.age * 5.0) * 30.0
+                f.y += f.vy * TICK
+            } else {
+                let row = column_of(f.y + 1.0)
+                let ahead = g.tile(column_of(f.x + (if f.vx < 0.0 { -5.0 } else { 5.0 })), row)
+                if ahead != SOLID && ahead != PLATFORM && !is_block(ahead) && f.vy == 0.0 { f.vx = -f.vx }
+                if f.kind == HOPPER {
+                    f.vy += 700.0 * TICK
+                    f.y += f.vy * TICK
+                    if f.vy > 0.0 && f.y >= GROUND { f.y = GROUND; f.vy = if f.age > 0.9 { f.age = 0.0; -190.0 } else { 0.0 } }
+                }
+            }
+        }
+        if f.x < g.x - 90.0 { f.kind = 0 }
+        g.foes[i] = f
+    }
+}
+
+pub fn Game.tick(mut g: Game) {
+    for i in 0..BITS {
+        let b = g.bits[i]
+        if b.life > 0.0 {
+            b.life -= TICK
+            b.x += b.vx * TICK
+            b.y += b.vy * TICK
+            if b.label == 0 { b.vy += 420.0 * TICK }
+            g.bits[i] = b
+        }
+    }
+    g.time += TICK
+    g.shake = std.f32.max(g.shake - TICK, 0.0)
+    g.pulse *= 1.0 - 6.0 * TICK
+    g.squash *= 1.0 - 12.0 * TICK
+    if g.freeze > 0.0 { g.freeze -= TICK; return }
+    if g.over {
+        // The cat drops off the picture.
+        if g.y < 400.0 { g.vy += FALL * TICK; g.y += g.vy * TICK }
+        return
+    }
+    g.early -= TICK
+    g.coyote -= TICK
+    g.safe = std.f32.max(g.safe - TICK, 0.0)
+    g.tiny = std.f32.max(g.tiny - TICK, 0.0)
+    g.fill()
+    g.move_foes()
+    g.move_cat()
+    g.move_boss()
+    if !g.over { g.touch() }
+    if !g.over { g.touch_boss() }
+    let world = g.world_at(column_of(g.x)).to_i32()
+    if world > g.world {
+        g.world = world
+        g.did = g.did | DID_WORLD
+        g.add_life()
+    }
+}
+
+/// How much memory the page must give a game.
+@export("nl_size")
+pub fn nl_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("nl_start")
+pub fn nl_start(mut game: [Game], seed: u32, world: u32) { game[0] = Game.start_at(seed, world) }
+
+/// 1 presses the button, 2 lets it go, 3 dives.
+@export("nl_input")
+pub fn nl_input(mut game: [Game], what: u32) {
+    if what == 1 { press(mut game[0]) } else if what == 2 { release(mut game[0]) } else { dive(mut game[0]) }
+}
+
+fn press(mut g: Game) { g.press() }
+fn release(mut g: Game) { g.release() }
+fn dive(mut g: Game) { g.dive() }
+
+@export("nl_beat")
+pub fn nl_beat(mut game: [Game]) { game[0].pulse = 1.0 }
+
+/// Plays `ticks` ticks and draws. Returns what happened, as `DID_` bits.
+@export("nl_frame")
+pub fn nl_frame(mut game: [Game], mut picture: [u32], wide: u32, high: u32, ticks: u32) -> u32 {
+    frame(mut game[0], mut picture, wide.to_i32(), high.to_i32(), std.num.min<u32>(ticks, MOST_TICKS))
+}
+
+fn frame(mut g: Game, mut picture: [u32], wide: i32, high: i32, ticks: u32) -> u32 {
+    g.did = 0
+    for _ in 0..ticks { g.tick() }
+    draw(g, mut picture, wide, high)
+    g.did
+}
+
+/// 0 score, 1 lives, 2 tickets, 3 world, 4 metres, 5 last power, 6 combo, 7 the place to go on from, 8 stomps the boss still needs.
+@export("nl_get")
+pub fn nl_get(game: [Game], what: u32) -> i32 { read(game[0], what) }
+
+fn read(g: Game, what: u32) -> i32 {
+    match what {
+        0 => g.score + ((g.x - g.from) / 12.0).to_i32(),
+        1 => g.lives,
+        2 => g.tickets,
+        3 => g.world,
+        4 => ((g.x - g.from) / 12.0).to_i32(),
+        5 => g.power,
+        6 => g.combo,
+        7 => if g.world == 3 && g.finish == NEVER && g.x >= BOSS_ENTERS { 5 } else { g.world },
+        8 => g.boss_left,
+        _ => 0,
+    }
+}

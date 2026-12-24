@@ -145,6 +145,13 @@ if (button) {
 		}
 	});
 
+	// A phone keeps the sound off until a finger lifts, and after a call.
+	addEventListener('pointerup', () => {
+		if (isOn() && audio && audio.state !== 'running') {
+			audio.resume();
+		}
+	});
+
 	// The timers of a hidden tab are slowed down, which would make the music stutter.
 	document.addEventListener('visibilitychange', () => {
 		if (!isOn()) {

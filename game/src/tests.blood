@@ -1,0 +1,166 @@
+namespace nine
+
+/// What a player can do from here: press now or soon, hold short or long, and press again in the air.
+@derive(Copy)
+struct Plan { wait: u32, hold: u32, again: u32 }
+
+const PLANS: [Plan; 10] = [
+    Plan { wait: 999, hold: 0, again: 999 }, Plan { wait: 0, hold: 5, again: 999 }, Plan { wait: 0, hold: 40, again: 999 }, Plan { wait: 0, hold: 40, again: 62 },
+    Plan { wait: 0, hold: 40, again: 44 }, Plan { wait: 18, hold: 40, again: 999 }, Plan { wait: 18, hold: 5, again: 999 }, Plan { wait: 18, hold: 40, again: 62 },
+    Plan { wait: 0, hold: 40, again: 84 }, Plan { wait: 18, hold: 40, again: 84 },
+]
+
+fn act(mut g: Game, p: Plan, t: u32) {
+    if t == p.wait || t == p.wait + p.again { g.press() }
+    if t == p.wait + p.hold || t == p.wait + p.again + 40 { g.release() }
+    g.tick()
+}
+
+/// How long a plan goes without harm, in ticks.
+fn try_plan(start: Game, p: Plan) -> u32 {
+    let g = start
+    g.release()
+    let hits = g.hits
+    for t in 0u32..210 { act(mut g, p, t); if g.hits > hits { return t } }
+    210
+}
+
+/// Plays one chunk again and again at a speed, and counts the lives it costs.
+fn robot(chunk: i32, far: f32, seconds: u32) -> i32 {
+    let g = Game.start(7)
+    g.only = chunk
+    g.lives = 100
+    // Far along, the cat is as fast as it will be there.
+    g.x = far
+    g.made = (far / TILE).to_u32() - 8
+    g.chunk = 0
+    g.chunk_column = 0
+    g.speed = std.f32.min(SLOWEST + far * SPEED_UP, FASTEST)
+    let t: u32 = 0
+    while t < seconds * 120 {
+        let best = PLANS[0]
+        let most = try_plan(g, best)
+        for p in PLANS { if most < 210 { let n = try_plan(g, p); if n > most { most = n; best = p } } }
+        g.release()
+        // Follows a jump to its end, and looks again soon if it only runs.
+        let long: u32 = if best.wait == 999 { 6 } else { std.num.min<u32>(best.wait + (if best.again == 999 { best.hold } else { best.again + 41 }) + 1, 210) }
+        for i in 0..long { act(mut g, best, i) }
+        t += long
+    }
+    g.hits
+}
+
+fn cleared(first: i32, end: i32, far: f32) {
+    for c in first..end {
+        let hits = robot(c, far, 10)
+        if hits != 0 { dbg(c); dbg(hits) }
+        assert hits == 0
+    }
+}
+
+test "chunks 1 to 4 can be cleared, slow" { cleared(1, 5, 1200.0) }
+test "chunks 1 to 4 can be cleared, fast" { cleared(1, 5, 20000.0) }
+
+test "chunks 5 to 8 can be cleared, slow" { cleared(5, 9, 1200.0) }
+test "chunks 5 to 8 can be cleared, fast" { cleared(5, 9, 20000.0) }
+
+test "chunks 9 to 12 can be cleared, slow" { cleared(9, 13, 1200.0) }
+test "chunks 9 to 12 can be cleared, fast" { cleared(9, 13, 20000.0) }
+
+test "chunks 13 to 16 can be cleared, slow" { cleared(13, 17, 1200.0) }
+test "chunks 13 to 16 can be cleared, fast" { cleared(13, 17, 20000.0) }
+
+test "chunks 17 to 20 can be cleared, slow" { cleared(17, 21, 1200.0) }
+test "chunks 17 to 20 can be cleared, fast" { cleared(17, 21, 20000.0) }
+
+test "chunks 21 to 23 can be cleared, slow" { cleared(21, 24, 1200.0) }
+test "chunks 21 to 23 can be cleared, fast" { cleared(21, 24, 20000.0) }
+
+test "a run without a press ends, and a press after it does nothing" {
+    let g = Game.start(3)
+    for _ in 0u32..12000 { g.tick() }
+    assert g.over
+    assert g.lives == 0
+    g.press()
+    g.tick()
+    assert g.over
+}
+
+test "a wrong clock cannot hang a frame, and any size of picture draws" {
+    let games = [Game.start(5)]
+    for size in [(200u32, 180u32), (426, 180), (200, 433)] {
+        let picture = std.Vec.filled<u32>((size.0 * size.1).to_u64(), 0u32)
+        for _ in 0..40 { let _ = nl_frame(mut games, mut picture, size.0, size.1, 4294967295) }
+        for c in picture { assert c >> 24 == 255 }
+    }
+    assert games[0].time < 13.0
+}
+
+test "a continued run starts in its world, on safe ground, with its own score" {
+    for place in 0u32..6 {
+        for seed in 1u32..30 {
+            let g = Game.start_at(seed, place)
+            assert read(g, 0) == 0 && g.world == std.num.min<i32>(place.to_i32(), if place == 5 { 3 } else { 4 })
+            for _ in 0u32..180 { g.tick() }
+            assert g.lives == FIRST_LIVES && g.hits == 0 && g.grounded
+            assert read(g, 7) == place.to_i32() || place == 5
+        }
+    }
+}
+
+/// Fights the boss with the same look-ahead. Returns the hits it took, or -1 if the boss still stands.
+fn fight(seed: u32) -> i32 {
+    let g = Game.start_at(seed, 5)
+    g.lives = 100
+    let t: u32 = 0
+    while t < 90 * 120 {
+        if g.finish != NEVER { return g.hits }
+        let best = PLANS[0]
+        let most: u32 = 0
+        for p in PLANS {
+            let after = g
+            after.release()
+            let n: u32 = 0
+            while n < 210 && after.hits == g.hits { act(mut after, p, n); n += 1 }
+            if after.boss_left < g.boss_left { n += 1000 }
+            if n > most { most = n; best = p }
+        }
+        g.release()
+        let long: u32 = if best.wait == 999 { 6 } else { best.wait + (if best.again == 999 { best.hold } else { best.again + 41 }) + 1 }
+        for i in 0..long { act(mut g, best, i) }
+        t += long
+    }
+    -1
+}
+
+test "the boss can be beaten without a hit, and nine lives come back" {
+    for seed in 1u32..6 {
+        let hits = fight(seed)
+        if hits != 0 { dbg(seed); dbg(hits) }
+        assert hits == 0
+    }
+}
+
+test "the boss beats a player who does nothing, and the run goes on from the boss" {
+    let g = Game.start_at(4, 5)
+    for _ in 0u32..12000 { g.tick() }
+    assert g.over && g.world == 3 && read(g, 7) == 5
+}
+
+test "after the boss the present starts once, on calm ground" {
+    let g = Game.start_at(4, 5)
+    while g.boss == NO_BOSS { g.tick() }
+    g.boss_left = 0
+    g.boss_turns(STOPS)
+    let wins = 0i32
+    let worlds = 0i32
+    for _ in 0u32..480 {
+        g.did = 0
+        g.tick()
+        if g.did & DID_WIN != 0 { wins += 1; assert g.lives == MOST_LIVES }
+        if g.did & DID_WORLD != 0 { worlds += 1 }
+    }
+    assert wins == 1 && g.boss == NO_BOSS
+    for _ in 0u32..240 { g.did = 0; g.tick(); if g.did & DID_WORLD != 0 { worlds += 1 } }
+    assert worlds == 1 && read(g, 3) == 4
+}

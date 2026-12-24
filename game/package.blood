@@ -1,0 +1,5 @@
+Package {
+    name: "nine-lives"
+    caps: []
+    ffi: Ffi { symbols: ["nl_*"] }
+}

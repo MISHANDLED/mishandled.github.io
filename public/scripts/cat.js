@@ -2,6 +2,7 @@
 // down to the bottom of the screen, and jumps back up when the page is back at the top.
 // At the bottom, once the pointer rests, it walks over below it and sits. After a while with nothing
 // happening, it falls asleep. Clicking it makes it meow.
+// After a meow, it offers to play: a second click then starts `game.js`, which loads only at that moment.
 // With reduced motion, it moves without jumping or walking. Without a mouse, it stays in its corner. It always meows.
 
 const cat = document.querySelector('[data-cat]');
@@ -207,15 +208,55 @@ if (cat) {
 		restTimer = setTimeout(() => follows() && walkTo(pointerX), restDelay);
 	}, {passive: true});
 
-	cat.addEventListener('click', () => {
-		cat.querySelector('[data-cat-bubble]').textContent = sounds[soundIndex++ % sounds.length];
+	const bubble = cat.querySelector('[data-cat-bubble]');
+	const label = cat.getAttribute('aria-label');
+	let isOffering = false;
+
+	function say(words, duration, then) {
+		bubble.textContent = words;
 		cat.dataset.meow = '';
+		clearTimeout(meowTimer);
+		meowTimer = setTimeout(() => {
+			delete cat.dataset.meow;
+			then?.();
+		}, duration);
+	}
+
+	function setOffering(value) {
+		isOffering = value;
+		cat.setAttribute('aria-label', value ? 'Play a game with the cat' : label);
+	}
+
+	function offer() {
+		if (reducedMotion.matches || !globalThis.WebAssembly) {
+			return;
+		}
+
+		setOffering(true);
+		say('play?', 4000, () => setOffering(false));
+	}
+
+	cat.addEventListener('click', async () => {
+		if (isOffering) {
+			setOffering(false);
+			delete cat.dataset.meow;
+			clearTimeout(meowTimer);
+
+			try {
+				const {play} = await import('/scripts/game.js');
+				await play(cat);
+			} catch (error) {
+				console.error(error);
+				say('not now', 1400);
+			}
+
+			return;
+		}
+
+		say(sounds[soundIndex++ % sounds.length], 900, offer);
 
 		if (cat.dataset.state !== 'walk' && !isJumping) {
 			setState('sit');
 		}
-
-		clearTimeout(meowTimer);
-		meowTimer = setTimeout(() => delete cat.dataset.meow, 1400);
 	});
 }

@@ -1,0 +1,273 @@
+/// The drawing: every pixel of the game, from text sprites and a few loops.
+/// The picture is small, and the page scales it up with hard edges. A pixel is ABGR, the order of a canvas.
+namespace nine
+
+const WHITE: u32 = 0xfffafafa
+const GRAY: u32 = 0xffa8a29e
+const GREEN: u32 = 0xff80de4a
+const RED: u32 = 0xff4d4df0
+const AMBER: u32 = 0xff24bffb
+const BROWN: u32 = 0xff3a6fb0
+const PURPLE: u32 = 0xfffa8ba7
+
+const CAT: [str; 9] = [
+    "ww..........w...w",
+    ".w..........ww.ww",
+    ".w..........wwwww",
+    ".w..........wwkwk",
+    ".ww........wwwwwp",
+    "..wwwwwwwwwwwwww.",
+    "..wwwwwwwwwwwww..",
+    "..wwwwwwwwwwww...",
+    "..wwwgggggwwww...",
+]
+const LEGS: [[str; 3]; 5] = [
+    ["..www.....www....", ".ww.w.....w.ww...", ".w...w...w...w..."],
+    ["..www.....www....", "...ww.....ww.....", "...w.w...w.w....."],
+    ["...ww.....ww.....", "...www...www.....", ".....w...w......."],
+    ["..www.....www....", "..w.w.....w.w....", ".w..w....w..w...."],
+    [".www......wwwww..", "ww.............w.", "................."],
+]
+const WALKERS: [[str; 9]; 2] = [
+    ["..r......r..", "...r.rr.r...", "..rrrrrrrr..", ".rwwrrrrwwr.", ".rkwrrrrkwr.", ".rrrrrrrrrr.", "..rrkkkkrr..", "..r.r..r.r..", ".r..r..r..r."],
+    [".r........r.", "...r.rr.r...", "..rrrrrrrr..", ".rwwrrrrwwr.", ".rkwrrrrkwr.", ".rrrrrrrrrr.", "..rrkkkkrr..", "..r.r..r.r..", "...r.rr.r..."],
+]
+const FLYERS: [[str; 9]; 2] = [
+    ["ww........ww", "wwww....wwww", ".wwwaaaawww.", "...aaaaaa...", "..awwaawwa..", "..akwaakwa..", "..aaaaaaaa..", "...akkkka...", "....a..a...."],
+    ["............", "............", "....aaaa....", "...aaaaaa...", ".wawwaawwaw.", "wwakwaakwaww", "wwaaaaaaaaww", "w..akkkka..w", "....a..a...."],
+]
+const HOPPERS: [str; 9] = ["...v....v...", "..vv.vv.vv..", ".vvvvvvvvvv.", ".vwwvvvvwwv.", ".vkwvvvvkwv.", ".vvvvvvvvvv.", "..vvkkkkvv..", ".vv.vvvv.vv.", ".v..v..v..v."]
+const ORDER: [str; 8] = [".aaaaaa.", ".awwwwa.", ".akkkwa.", ".awwwwa.", ".akkwwa.", ".awwwwa.", ".aaaaaa.", ".a.aa.a."]
+const PACKET: [str; 8] = ["...rrrrrrrr.", "..rwwwwwwwwr", ".rwkwwwwwkwr", "rwwwkwwwkwwr", "rwwwwkwkwwwr", ".rwwwwkwwwwr", "..rwwwwwwwwr", "...rrrrrrrr."]
+const HEART: [str; 6] = [".gg.gg.", "ggwgggg", "ggggggg", ".ggggg.", "..ggg..", "...g..."]
+/// 3 x 5 digits, a row in 3 bits.
+const DIGITS: [u32; 10] = [0b111101101101111, 0b010110010010111, 0b111001111100111, 0b111001111001111, 0b101101111001001, 0b111100111001111, 0b111100111101111, 0b111001001001001, 0b111101111101111, 0b111101111001111]
+
+fn foe_color(kind: u8) -> u32 { if kind == FLYER { AMBER } else if kind == HOPPER { PURPLE } else { RED } }
+
+fn ink(mark: u8) -> u32 {
+    if mark == 119 { WHITE } else if mark == 107 { 0xff17120f } else if mark == 114 { RED } else if mark == 97 { AMBER }
+    else if mark == 118 { PURPLE } else if mark == 103 { GREEN } else if mark == 112 { 0xffb49cf9 } else { 0 }
+}
+
+@derive(Copy)
+struct Look { sky: u32, low: u32, far: u32, near: u32, top: u32, soil: u32, spot: u32 }
+
+const LOOKS: [Look; 5] = [
+    // TravClan: hills and palms at dusk.
+    Look { sky: 0xff3a1c1b, low: 0xff6a5fc8, far: 0xff5c3a63, near: 0xff40264a, top: 0xff7ac86a, soil: 0xff2c2a3c, spot: 0xff9ad4ff },
+    // LikeMinds: a chat, with bubbles for hills.
+    Look { sky: 0xff3d200c, low: 0xff8a6a1e, far: 0xff6b4a18, near: 0xff4c3312, top: 0xffe0c65a, soil: 0xff3a2814, spot: 0xfff5e6b8 },
+    // Deutsche Telekom: masts in magenta light.
+    Look { sky: 0xff2a0c26, low: 0xff7a2cc0, far: 0xff5a2478, near: 0xff3c1852, top: 0xffb06ae8, soil: 0xff2c1636, spot: 0xffe4b8ff },
+    // Zomato: a city that orders dinner.
+    Look { sky: 0xff1c0e12, low: 0xff2c1c78, far: 0xff34205a, near: 0xff221638, top: 0xff4d4df0, soil: 0xff1e1430, spot: 0xff6ad0ff },
+    // The present: the black page with its green dots.
+    Look { sky: 0xff000000, low: 0xff0c1806, far: 0xff1c3410, near: 0xff12240a, top: 0xff80de4a, soil: 0xff0e1a08, spot: 0xff80de4a },
+]
+
+/// Where the cat runs, from the left. On a narrow picture, a phone held upright, it runs further back, to see more of the road.
+fn cat_x(wide: i32) -> i32 { if wide < 300 { 36 } else { 60 } }
+
+@derive(Copy)
+struct View { wide: i32, high: i32, down: i32 }
+
+fn dot(mut p: [u32], v: View, x: i32, y: i32, color: u32) {
+    let line = y + v.down
+    if x >= 0 && x < v.wide && line >= 0 && line < v.high { p[(line * v.wide + x).to_u64()] = color }
+}
+
+fn box(mut p: [u32], v: View, x: i32, y: i32, wide: i32, high: i32, color: u32) {
+    for line in std.num.max<i32>(y + v.down, 0)..std.num.min<i32>(y + v.down + high, v.high) {
+        for column in std.num.max<i32>(x, 0)..std.num.min<i32>(x + wide, v.wide) { p[(line * v.wide + column).to_u64()] = color }
+    }
+}
+
+/// Draws rows of text with the feet at `y`. `flat` above 0 squashes the sprite, below 0 stretches it.
+fn sprite(mut p: [u32], v: View, rows: [str], x: i32, y: i32, scale: f32, tall: f32, tint: u32) {
+    let high = (rows.len().to_f32() * scale * tall).to_i32()
+    let wide = (rows[0].len().to_f32() * scale / tall).to_i32()
+    for line in 0..high {
+        let row = std.num.min<u64>((line.to_f32() / (scale * tall)).to_u64(), rows.len() - 1)
+        for column in 0..wide {
+            let at = std.num.min<u64>((column.to_f32() * tall / scale).to_u64(), rows[row].len() - 1)
+            let color = ink(std.text.byte(rows[row], at))
+            if color != 0 { dot(mut p, v, x + column, y - high + line, if tint != 0 { tint } else { color }) }
+        }
+    }
+}
+
+fn number(mut p: [u32], v: View, value: i32, x: i32, y: i32, color: u32) {
+    let digits: i32 = 1
+    let size: i32 = 10
+    while value >= size { digits += 1; size *= 10 }
+    let rest = value
+    for i in 0..digits {
+        let shape = DIGITS[(rest % 10).to_u64()]
+        rest = rest / 10
+        let left = x + (digits - 1 - i) * 4
+        for bit in 0u32..15 {
+            if (shape >> (14 - bit)) & 1 == 1 {
+                dot(mut p, v, left + (bit % 3).to_i32() + 1, y + (bit / 3).to_i32() + 1, 0xff000000)
+                dot(mut p, v, left + (bit % 3).to_i32(), y + (bit / 3).to_i32(), color)
+            }
+        }
+    }
+}
+
+fn mix(a: u32, b: u32, t: f32) -> u32 {
+    let out: u32 = 0xff000000
+    for shift in [0u32, 8, 16] {
+        let from = ((a >> shift) & 255).to_f32()
+        let to = ((b >> shift) & 255).to_f32()
+        out = out | ((from + (to - from) * t).to_u32() << shift)
+    }
+    out
+}
+
+@overflow(wrap)
+fn hash(n: i32) -> u32 {
+    let h = std.num.max<i32>(n + 1000, 0).to_u32() * 2654435761
+    (h ^ (h >> 15)) * 2246822519 >> 7
+}
+
+fn Game.world_at(g: Game, column: i32) -> u64 { if column >= g.finish { 4 } else { std.num.clamp<i32>(column / WORLD_COLUMNS.to_i32(), 0, 3).to_u64() } }
+
+/// How high the scenery is at `x`, and whether a window is lit there.
+fn skyline(world: u64, x: i32, near: bool) -> i32 {
+    let size: i32 = if near { 34 } else { 46 }
+    let n = x / size
+    let at = x % size
+    let r = hash(n * 7 + (if near { 3 } else { 0 }) + world.to_i32() * 101)
+    let base = (r % 30).to_i32()
+    let across = (at.to_f32() / size.to_f32() - 0.5) * 2.0
+    let round = std.f32.sqrt(1.0 - across * across)
+    match world {
+        0 => ((if near { 30.0f32 } else { 52.0f32 }) + 13.0 * std.f32.sin(x.to_f32() * 0.045) + 8.0 * std.f32.sin(x.to_f32() * 0.021 + 2.0)).to_i32(),
+        1 => 14 + base / 2 + (round * (if near { 20.0 } else { 34.0 })).to_i32(),
+        2 => {
+            let middle = std.num.max<i32>(at - size / 2, size / 2 - at)
+            if middle < 2 { 52 + base } else if middle < 9 && (38 + base / 2) > middle * 5 { 40 + base - middle * 4 } else { 16 }
+        }
+        3 => if at < size - 5 { (if near { 22 } else { 46 }) + base } else { 12 },
+        _ => 0,
+    }
+}
+
+fn scenery(g: Game, mut p: [u32], v: View) {
+    let back = (g.x * 0.16).to_i32()
+    let middle = (g.x * 0.42).to_i32()
+    let left = g.x - cat_x(v.wide).to_f32()
+    for x in 0..v.wide {
+        // Each place brings its own sky, so the next world scrolls in.
+        let world = g.world_at(column_of(left + x.to_f32()))
+        let look = LOOKS[world]
+        let far = skyline(world, x + back, false)
+        let near = skyline(world, x + middle, true)
+        for line in 0..std.num.min<i32>(GROUND.to_i32() + v.down, v.high) {
+            let y = line - v.down
+            let up = GROUND.to_i32() - y
+            let color = if up <= near {
+                // Lit windows, which blink with the drum.
+                if world == 3 && up < near - 3 && (x + middle) % 34 % 6 > 2 && (x + middle) % 34 < 28 && up % 8 > 3 && hash((x + middle) / 6 * 31 + up / 8) % 3 == 0 {
+                    mix(look.near, look.spot, 0.45 + 0.3 * g.pulse)
+                } else { look.near }
+            } else if up <= far { look.far } else {
+                // Bands with a checked edge, as on old machines.
+                let depth = std.f32.clamp(1.0 - up.to_f32() / 130.0, 0.0, 1.0) * 7.0
+                let edge = if (x + line) % 2 == 0 { 0.25 } else { -0.25 }
+                mix(look.sky, look.low, std.f32.floor(depth + edge + 0.25) / 7.0)
+            }
+            if up > far && (x + back / 2) % 14 == 0 && line % 14 == 0 {
+                let glow = if world == 4 { 0.55 } else { 0.22 }
+                color = mix(color, look.spot, glow + 0.4 * g.pulse)
+            }
+            p[(line * v.wide + x).to_u64()] = color
+        }
+    }
+}
+
+fn tiles(g: Game, mut p: [u32], v: View, left: i32) {
+    let first = left / 12 - 1
+    for c in std.num.max<i32>(first, 0)..first + v.wide / 12 + 3 {
+        let look = LOOKS[g.world_at(c)]
+        let x = c * 12 - left
+        for row in 0i32..15 {
+            let y = row * 12
+            let tile = g.tile(c, row)
+            if tile == SOLID {
+                box(mut p, v, x, y, 12, 12, look.soil)
+                dot(mut p, v, x + (hash(c * 9 + row) % 12).to_i32(), y + 6, look.near)
+                if g.tile(c, row - 1) != SOLID {
+                    box(mut p, v, x, y, 12, 3, look.top)
+                    for t in 0i32..3 { dot(mut p, v, x + t * 4 + 1, y + 3, look.top) }
+                }
+            } else if tile == PLATFORM {
+                box(mut p, v, x, y, 12, 5, look.top)
+                box(mut p, v, x, y + 3, 12, 2, look.near)
+            } else if tile == PRIZE || tile == EMPTY_PRIZE {
+                let shine = if tile == PRIZE { mix(AMBER, WHITE, 0.45 * g.pulse) } else { 0xff50586a }
+                box(mut p, v, x, y, 12, 12, 0xff10283c)
+                box(mut p, v, x + 1, y + 1, 10, 10, shine)
+                if tile == PRIZE { box(mut p, v, x + 4, y + 2, 4, 2, 0xff10283c); box(mut p, v, x + 7, y + 3, 2, 3, 0xff10283c); box(mut p, v, x + 5, y + 5, 2, 2, 0xff10283c); box(mut p, v, x + 5, y + 8, 2, 2, 0xff10283c) }
+            } else if tile == BRICK {
+                box(mut p, v, x, y, 12, 12, 0xff1c3450)
+                box(mut p, v, x, y, 11, 3, BROWN); box(mut p, v, x, y + 4, 5, 3, BROWN); box(mut p, v, x + 6, y + 4, 6, 3, BROWN); box(mut p, v, x, y + 8, 11, 3, BROWN)
+            } else if tile == TICKET {
+                let bob = (std.f32.sin(g.time * 6.0 + c.to_f32() * 0.7) * 1.6).to_i32()
+                sprite(mut p, v, ORDER, x + 2, y + 10 + bob, 1.0, 1.0, 0)
+            } else if tile == SPIKE {
+                for line in 0i32..11 { box(mut p, v, x + 6 - line / 2 - 1, y + 1 + line, line / 2 * 2 + 2, 1, if line < 4 { WHITE } else { RED }) }
+            } else if tile == SPRING {
+                box(mut p, v, x, y, 12, 4, GREEN)
+                for line in 0i32..4 { box(mut p, v, x + 2 + line % 2 * 2, y + 4 + line * 2, 6, 1, WHITE) }
+            }
+        }
+        // Only the ground goes on below, so a gap stays a gap.
+        if g.tile(c, 12) == SOLID { box(mut p, v, x, 180, 12, v.high, look.soil) } else { box(mut p, v, x, 144, 12, v.high, 0xff000000) }
+    }
+}
+
+pub fn draw(g: Game, mut p: [u32], wide: i32, high: i32) {
+    let v = View { wide, high, down: (high - 180) * 3 / 5 }
+    if g.shake > 0.0 && !g.over { v.down += if (g.time * 40.0).to_i32() % 2 == 0 { 2 } else { -2 } }
+    scenery(g, mut p, v)
+    let left = (g.x - cat_x(wide).to_f32()).to_i32()
+    if left < 0 { for x in 0..-left { box(mut p, v, x, 144, 1, v.high, LOOKS[0].soil); box(mut p, v, x, 144, 1, 3, LOOKS[0].top) } }
+    tiles(g, mut p, v, left)
+    for f in g.foes {
+        if f.kind == 0 { continue }
+        let x = f.x.to_i32() - left - 6
+        let y = f.y.to_i32()
+        let beat = ((g.time * 7.0).to_i32() % 2).to_u64()
+        if f.kind == REQUEST { sprite(mut p, v, PACKET, x, y, 1.0, 1.0, 0); continue }
+        if f.kind == FLYER { sprite(mut p, v, FLYERS[beat], x, y, 1.0, 1.0, 0) } else if f.kind == HOPPER { sprite(mut p, v, HOPPERS, x, y, 1.0, if f.vy != 0.0 { 1.15 } else { 0.9 }, 0) } else { sprite(mut p, v, WALKERS[beat], x, y, 1.0, 1.0, 0) }
+    }
+
+    draw_boss(g, mut p, v, left)
+
+    // The cat blinks after a hit, stretches in a jump and flattens on a landing.
+    let size = if g.tiny > 1.5 || (g.tiny > 0.0 && (g.time * 12.0).to_i32() % 2 == 0) { 0.6 } else { 1.0 }
+    let x = cat_x(wide) - (if size < 1.0 { -1 } else { 3 })
+    let y = g.y.to_i32()
+    if g.safe <= 0.0 || (g.time * 16.0).to_i32() % 2 == 0 || g.carried {
+        let stride = if g.grounded { ((g.x / 9.0).to_i32() % 4).to_u64() } else { 4 }
+        let tall = std.f32.clamp(1.0 - g.squash * 0.22, 0.78, 1.22)
+        let legs = (3.0 * size * tall).to_i32()
+        let tint: u32 = if g.over { RED } else { 0 }
+        sprite(mut p, v, LEGS[stride], x, y, size, tall, tint)
+        sprite(mut p, v, CAT, x, y - legs, size, tall, tint)
+    }
+    if g.shield || g.carried {
+        for i in 0i32..20 {
+            let a = i.to_f32() * 0.314 + g.time * 2.0
+            dot(mut p, v, cat_x(wide) + 6 + (std.f32.cos(a) * 13.0).to_i32(), y - 6 + (std.f32.sin(a) * 11.0).to_i32(), GREEN)
+        }
+    }
+    for b in g.bits {
+        if b.life <= 0.0 { continue }
+        let at = b.x.to_i32() - left
+        if b.label > 0 { number(mut p, v, b.label, at, b.y.to_i32(), b.color) } else { box(mut p, v, at, b.y.to_i32(), 2, 2, b.color) }
+    }
+    for i in 0..g.lives { sprite(mut p, View { wide, high, down: 0 }, HEART, 8 + i % 5 * 9, 14 + i / 5 * 8, 1.0, 1.0, 0) }
+}
